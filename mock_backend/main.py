@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,6 +8,7 @@ from attention_tracker.models.dataset import feature_row
 from attention_tracker.models.registry import load_latest
 from attention_tracker.pipeline.features.feature_vector import build_feature_vector
 from attention_tracker.pipeline.quality.completeness import assess_day_completeness
+from attention_tracker.pipeline.quality.coverage import compute_day_coverage
 from attention_tracker.pipeline.quality.pipeline import run_data_quality_pipeline
 from attention_tracker.pipeline.windowing import group_sessions_by_user_app_day
 from attention_tracker.schema.taxonomy_loader import TaxonomyLoader
@@ -93,6 +94,14 @@ class StoragePreview(BaseModel):
     note: str
 
 
+class CollectionPreview(BaseModel):
+    """M9a: day coverage the real backend would report. Heartbeats here are simulated."""
+
+    day_coverage: str
+    covered_hours: float
+    note: str
+
+
 class SimulateDayResponse(BaseModel):
     archetype: str
     user_id: str
@@ -110,6 +119,8 @@ class SimulateDayResponse(BaseModel):
     model_versions: dict[str, str] = {}
     # M8 persistence preview (see StoragePreview).
     storage_preview: StoragePreview | None = None
+    # M9a coverage preview (see CollectionPreview).
+    collection_preview: CollectionPreview | None = None
 
 
 @app.get("/archetypes")
@@ -191,6 +202,7 @@ def simulate_day(req: SimulateDayRequest) -> SimulateDayResponse:
         scoring_status="models_loaded" if len(models) == 2 else "heuristic_only",
         scoring_message=_scoring_message(models),
         model_versions={kind: record.version for kind, (_m, record) in models.items()},
+        collection_preview=_collection_preview(day_start),
         storage_preview=StoragePreview(
             schema_version=latest_schema_version(),
             rows_per_table={
@@ -205,6 +217,19 @@ def simulate_day(req: SimulateDayRequest) -> SimulateDayResponse:
                 "This demo server stores nothing."
             ),
         ),
+    )
+
+
+def _collection_preview(day_start: datetime) -> CollectionPreview:
+    # Simulated collector that was stopped from 02:00 to 05:00 UTC.
+    read = [
+        (day_start, day_start + timedelta(hours=2)),
+        (day_start + timedelta(hours=5), day_start + timedelta(days=1)),
+    ]
+    return CollectionPreview(
+        day_coverage=compute_day_coverage(day_start.date(), read, 0, has_heartbeats=True),
+        covered_hours=sum((b - a).total_seconds() for a, b in read) / 3600,
+        note="Simulated heartbeats with a 3-hour gap. Real heartbeats come from the M9b phone collector.",
     )
 
 

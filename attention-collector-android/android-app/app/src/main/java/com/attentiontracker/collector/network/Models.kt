@@ -59,6 +59,14 @@ data class StoragePreview(
     val note: String
 )
 
+// M9a: day coverage computed from simulated collector heartbeats.
+@JsonClass(generateAdapter = true)
+data class CollectionPreview(
+    @Json(name = "day_coverage") val dayCoverage: String,
+    @Json(name = "covered_hours") val coveredHours: Double,
+    val note: String
+)
+
 @JsonClass(generateAdapter = true)
 data class SimulateDayResponse(
     val archetype: String,
@@ -75,5 +83,7 @@ data class SimulateDayResponse(
     @Json(name = "scoring_message") val scoringMessage: String,
     @Json(name = "model_versions") val modelVersions: Map<String, String> = emptyMap(),
     // M8 persistence preview. Null when talking to an older backend.
-    @Json(name = "storage_preview") val storagePreview: StoragePreview? = null
+    @Json(name = "storage_preview") val storagePreview: StoragePreview? = null,
+    // M9a coverage preview. Null when talking to an older backend.
+    @Json(name = "collection_preview") val collectionPreview: CollectionPreview? = null
 )

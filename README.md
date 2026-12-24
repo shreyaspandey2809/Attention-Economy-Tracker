@@ -18,7 +18,7 @@ map and data-flow diagram. Build runs in four phases:
 
 ## Status
 
-M1–M5 and M8 complete; 419 automated tests pass. All data so far is synthetic.
+M1–M5, M8 and M9a complete; 443 automated tests pass. All data so far is synthetic.
 Full history: [`CHANGELOG.md`](CHANGELOG.md).
 
 | Milestone | Status |
@@ -31,7 +31,8 @@ Full history: [`CHANGELOG.md`](CHANGELOG.md).
 | M6 LSTM + autoencoder | not started |
 | M7 SHAP explainability | not started |
 | M8 Backend + SQLite | done |
-| M9 Android collection | not started |
+| M9a Collector-side backend (consent, heartbeat, coverage) | done |
+| M9b Android collector | not started |
 | M10 Dashboard | not started |
 
 **Validation status.** Scores are computed from synthetic usage; real-device
@@ -134,7 +135,8 @@ A device first calls `POST /v1/consent`, then sends batches to
 `POST /v1/events` (idempotent). `GET /v1/users/{id}/scores` returns
 per-day and per-app scores; `GET .../export` and `DELETE /v1/users/{id}`
 cover data access and removal. Run `python -m attention_tracker.api.admin --help`
-for the other operator commands. Details: [`docs/architecture.md`](docs/architecture.md).
+for the other operator commands, including `set-label`. Pilot analysis:
+`python -m attention_tracker.evaluation.pilot_analysis --db attention.db`. Details: [`docs/architecture.md`](docs/architecture.md).
 
 ## Running the mock backend + Android app
 

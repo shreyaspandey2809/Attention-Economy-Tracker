@@ -11,7 +11,7 @@ Every arrow below was confirmed by reading the actual `import`
 statements in the source files, not written from memory of the
 original design.
 
-## Data flow, end to end (current state: M1–M5 and M8 complete)
+## Data flow, end to end (current state: M1–M5, M8 and M9a complete)
 
 ```
                      ┌─────────────────────────┐
@@ -84,10 +84,14 @@ generated data:
         load events → run_data_quality_pipeline → group by user/app/day
         → build_feature_vector → heuristics + latest registry models
         → replace_derived(): sessions, feature_vectors, scores, daily_scores
+
+ Android collector (M9b) ──POST /v1/heartbeat──▶ api/app.py ──▶ heartbeats (time actually read)
+ GET scores ──▶ api/collection.py ──▶ pipeline/quality/coverage.py ──▶ coverage per local day
+ evaluation/pilot_analysis.py: daily_scores + coverage + SAS-SV ──▶ Spearman rho + CI
 ```
 
 Everything above the `mock_backend` box is real project logic, fully
-tested (419 tests, including M5's `models/` and M8's `storage/` and
+tested (443 tests, including M5's `models/` and M8's `storage/` and
 `api/`). `mock_backend` and the
 Android app are demo/integration layers — they call the real pipeline
 but are not themselves M8 or M9's actual scope (see "Demo layer and
@@ -173,12 +177,18 @@ Depends on `schema/` only.
   calls this function rather than re-chaining the three stages.
   Depends on `dedup.py`, `outliers.py`, `pipeline/session_builder.py`,
   `schema/raw_event.py`, `schema/session.py`.
+- **`coverage.py`** — `compute_day_coverage()`. From the UTC
+  intervals a collector reports having read, marks each local day
+  `covered` (at most 15 minutes missing), `partial`, `uncovered`,
+  `not_started`, or `unknown` (no heartbeats, e.g. synthetic data).
+  A covered day without sessions is genuine non-use. Pure functions,
+  also `merge_intervals()` and `subtract_intervals()`.
 - **`completeness.py`** — `assess_day_completeness()`. A **documented
   placeholder heuristic**: flags a user's day as suspicious if the
   largest session-free gap (across ALL the user's apps, not one)
   exceeds a threshold (default 6 hours). Cannot distinguish a real
-  sync failure from genuine non-use — that distinction needs M9's
-  Android sync heartbeat, which M9 adds. Takes the full
+  sync failure from genuine non-use — `coverage.py` does that from
+  collector heartbeats. Takes the full
   `list[Session]` for one user-day (not a
   `group_sessions_by_user_app_day()` output, which is scoped to one
   app). Depends on `schema/session.py` only. `result.day` is the
@@ -441,7 +451,9 @@ row types it stores. Standard-library `sqlite3`, no ORM.
   package, event type, timestamp, which makes ingest idempotent),
   `sessions`, `feature_vectors` (NULL = undefined feature, never 0),
   `scores`, `daily_scores`, `sas_sv_labels` (10-60 total only, no item
-  data). Every table hangs off `users` with `ON DELETE CASCADE`, so
+  data). `migrations/002_collector.sql` adds
+  `users.consent_withdrawn_at`, `consent_withdrawals` and
+  `heartbeats`. Every table hangs off `users` with `ON DELETE CASCADE`, so
   deleting a user removes everything held about them.
 - **`repository.py`** — `Repository`: all SQL. `raw_events` is the
   source of truth; `sessions`, `feature_vectors`, `scores` and
@@ -462,7 +474,19 @@ the model registry.
   (re-scores first when stale); `POST /v1/labels/sas-sv`;
   `GET /v1/models`; `GET /v1/users/{id}/export`;
   `DELETE /v1/users/{id}`. Every endpoint except health needs a device
-  token and can only touch that device's own user.
+  token and can only touch that device's own user. M9a adds
+  `GET /v1/me`, `POST /v1/consent/withdraw` and `POST /v1/heartbeat`.
+  After withdrawal, events, heartbeats and labels get 403 and stored
+  data stays until deleted; consenting again never admits events from
+  the withdrawn period (`dropped_withdrawn` counts them). The scores
+  response adds `coverage` (per day) and `collection` (last heartbeat).
+- **`collection.py`** — `day_coverage()`: coverage per local day from
+  stored heartbeats, using the newest heartbeat's UTC offset.
+- **Collector contract (M9b must follow):** read usage only from the
+  consent time onwards; advance `covered_until` only after every event
+  in that interval has been accepted by `/v1/events`; send no interval
+  when Usage Access is not granted. The server clamps intervals to the
+  last 90 days and does not itself reject pre-consent events.
 - **`auth.py`** — per-device bearer tokens; only the SHA-256 is stored.
   `issue_device()` returns the plaintext token once.
 - **`scoring_job.py`** — `ScoringJob`: loads all of a user's stored
@@ -476,9 +500,18 @@ the model registry.
   trained while the server runs. The DB lock is held across load,
   compute and write so a concurrent ingest cannot lose its stale flag.
 - **`admin.py`** — operator CLI (`create-device`, `revoke-device`,
-  `list-users`, `score`, `delete-user --yes`). There is no public
-  sign-up endpoint.
+  `list-users`, `score`, `delete-user --yes`, `set-label` for a SAS-SV
+  total from a paper form). There is no public sign-up endpoint.
 - **`schemas.py`** — request/response models.
+
+### `evaluation/pilot_analysis.py` — database to validity result (M9a)
+
+`python -m attention_tracker.evaluation.pilot_analysis --db attention.db`
+scores stale users, takes each participant's mean daily heuristic score
+over valid days (covered, with usage, before the label day), requires
+10 valid days and active consent, and calls
+`score_vs_label_validity`. Prints every participant with the reason for
+any exclusion.
 
 ### `mock_backend/` — demo integration layer (not the real M8 backend)
 
@@ -500,7 +533,9 @@ the model registry.
   `heuristic_only`). `model_versions` names the model versions used.
   Models are loaded lazily, so one trained while the server runs is
   picked up on the next request. Response includes
-  `rejected_pairs_count` and `overlapping_sessions_count`. Requires
+  `rejected_pairs_count` and `overlapping_sessions_count`, and
+  `collection_preview` (coverage of a simulated 3-hour collector gap,
+  shown in the Android "Collection coverage" panel). Requires
   `fastapi`, `uvicorn`, `httpx` (in `requirements.txt`). Covered by
   `tests/mock_backend/`.
 
@@ -555,7 +590,8 @@ and which milestone extends it:
   than showing placeholder numbers.
 - **Completeness.** `assess_day_completeness()` flags gaps in a day's
   data. Telling a sync gap from a day the user did not use the phone
-  needs M9's Android sync heartbeat, so an "incomplete" flag means
+  needs collector heartbeats: the server side exists (`coverage.py`),
+  the phone side is M9b. Without them an "incomplete" flag means
   "worth a closer look".
 
 ## Scope and validation roadmap
@@ -601,7 +637,8 @@ implicit:
   pseudonymous `user_id`; device tokens are stored hashed; only the
   SAS-SV total is kept.
 - Consent: events are refused until the device has recorded consent
-  (`POST /v1/consent`).
+  (`POST /v1/consent`) and again after it is withdrawn
+  (`POST /v1/consent/withdraw`).
 - Retention and deletion: `GET /v1/users/{id}/export` returns every row
   held about a user and `DELETE /v1/users/{id}` removes them all.
 - On-device-only operation: an alternative to server-side scoring to

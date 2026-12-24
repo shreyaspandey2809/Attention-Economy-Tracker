@@ -5,6 +5,7 @@
     python -m attention_tracker.api.admin list-users
     python -m attention_tracker.api.admin score [--user <user_id>]
     python -m attention_tracker.api.admin delete-user <user_id> --yes
+    python -m attention_tracker.api.admin set-label <user_id> <total 10-60> [--date YYYY-MM-DD]
 
 The DB is --db, else $ATTENTION_DB_PATH, else ./attention.db.
 """
@@ -12,13 +13,14 @@ The DB is --db, else $ATTENTION_DB_PATH, else ./attention.db.
 import argparse
 import os
 import sys
+from datetime import date, datetime, time, timezone
 
 from attention_tracker.api.app import DB_ENV_VAR, DEFAULT_DB_PATH
 from attention_tracker.api.auth import issue_device
 from attention_tracker.api.scoring_job import ModelCache, ScoringJob
 from attention_tracker.schema.taxonomy_loader import TaxonomyLoader
 from attention_tracker.storage.db import Database
-from attention_tracker.storage.repository import Repository
+from attention_tracker.storage.repository import Repository, to_ts
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -36,6 +38,10 @@ def _parser() -> argparse.ArgumentParser:
     d = sub.add_parser("delete-user", help="hard-delete a user and all their data")
     d.add_argument("user_id")
     d.add_argument("--yes", action="store_true", help="required; confirms irreversible deletion")
+    lab = sub.add_parser("set-label", help="enter a participant's SAS-SV total from the paper form")
+    lab.add_argument("user_id")
+    lab.add_argument("total", type=int, choices=range(10, 61), metavar="total")
+    lab.add_argument("--date", type=date.fromisoformat, default=None, help="day the form was filled; default today")
     return p
 
 
@@ -62,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "list-users":
         for uid in repo.list_user_ids():
             u = repo.get_user(uid)
-            print(f"{uid}\tconsent={'yes' if u['consent_at'] else 'no'}\tstale={bool(u['scores_stale'])}")
+            consent = "withdrawn" if u["consent_withdrawn_at"] else "yes" if u["consent_at"] else "no"
+            print(f"{uid}\tconsent={consent}\tstale={bool(u['scores_stale'])}")
         return 0
 
     if args.cmd == "score":
@@ -86,6 +93,16 @@ def main(argv: list[str] | None = None) -> int:
             print("no such user", file=sys.stderr)
             return 1
         print("deleted")
+        return 0
+
+    if args.cmd == "set-label":
+        user = repo.get_user(args.user_id)
+        if user is None or user["consent_at"] is None or user["consent_withdrawn_at"] is not None:
+            print("no such user, or no active consent", file=sys.stderr)
+            return 1
+        collected = to_ts(datetime.combine(args.date, time(12), tzinfo=timezone.utc)) if args.date else None
+        repo.upsert_sas_sv_total(args.user_id, args.total, collected)
+        print("saved")
         return 0
 
     return 2

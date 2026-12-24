@@ -126,3 +126,10 @@ def test_simulate_day_storage_preview_matches_the_pipeline_counts():
     assert rows["sessions"] == body["session_count_total"]
     assert rows["feature_vectors"] == rows["scores"] == len(body["per_app_features"])
     assert rows["daily_scores"] >= 1
+
+
+def test_simulate_day_collection_preview_shows_the_simulated_gap():
+    body = client.post("/simulate-day", json={"archetype": "BALANCED"}).json()
+    preview = body["collection_preview"]
+    assert preview["day_coverage"] == "partial"
+    assert preview["covered_hours"] == 21

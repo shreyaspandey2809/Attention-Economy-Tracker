@@ -68,9 +68,9 @@ def test_ingest_is_idempotent(client, issue, make_events):
     events = make_events("u1")
 
     first = client.post("/v1/events", json=payload(events), headers=headers).json()
-    assert first == {"accepted": len(events), "duplicates": 0}
+    assert first == {"accepted": len(events), "duplicates": 0, "dropped_withdrawn": 0}
     second = client.post("/v1/events", json=payload(events), headers=headers).json()
-    assert second == {"accepted": 0, "duplicates": len(events)}
+    assert second == {"accepted": 0, "duplicates": len(events), "dropped_withdrawn": 0}
 
 
 def test_events_for_another_user_are_refused_and_nothing_is_stored(client, issue, make_events):

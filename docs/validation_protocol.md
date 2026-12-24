@@ -59,9 +59,29 @@ Code: `src/attention_tracker/evaluation/labels.py`.
 
 ## Analysis
 
-One score per user, not per day. Take each user's mean heuristic score
-over the window, pair it with their SAS-SV total, and call
+One score per user, not per day. The rule, fixed before data
+collection and implemented in `evaluation/pilot_analysis.py`:
+
+- Daily score = time-weighted mean of the per-app heuristic scores.
+- Valid day = read in full by the collector (at most 15 minutes
+  missing), has some usage, and is earlier than the day the SAS-SV was
+  filled in.
+- User score = plain mean of the daily scores over valid days.
+- A user needs at least 10 valid days and active consent.
+
+```bash
+python -m attention_tracker.api.admin set-label pilot_001 34 --date 2027-03-20
+python -m attention_tracker.evaluation.pilot_analysis --db attention.db
+```
+
+Always pass `--date` when entering paper forms later. The analysis pairs
+each score with the SAS-SV total and calls
 `evaluation.validation.score_vs_label_validity`.
+
+Known limit of the heuristic, to state with results: most of its terms
+are ratios, so very short use can outscore long use (one 10-second
+social app open on a Monday scores about 2.7, one 3-hour session about
+1.4). Do not change weights after seeing labels.
 
 It reports Spearman rank correlation with a 95% bootstrap interval
 over resampled users, and states in plain words which of four cases

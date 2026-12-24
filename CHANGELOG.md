@@ -2,6 +2,23 @@
 
 Newest first.
 
+## Phase 2 — M9a collector-side backend (Dec 2026)
+
+- Added: migration 002 (consent withdrawal, heartbeats). Applies to an
+  existing M8 database on start.
+- Added: `GET /v1/me`, `POST /v1/consent/withdraw`,
+  `POST /v1/heartbeat`.
+- Added: per-day collection coverage (`pipeline/quality/coverage.py`,
+  `api/collection.py`), returned by the scores endpoint.
+- Added: `admin set-label` and `evaluation/pilot_analysis.py`;
+  aggregation rule written into the validation protocol.
+- Changed: ingest returns `dropped_withdrawn`; export includes
+  heartbeats and withdrawals.
+- Added: `mock_backend` `collection_preview` and the matching Android
+  demo panel (Android code not compiled here).
+- Fixed: two ruff warnings.
+- Tests: 443 pass.
+
 ## Phase 2 — M8 backend + SQLite (Oct 2026)
 
 - Added: `storage/` (SQLite via `sqlite3`, plain-SQL migrations,

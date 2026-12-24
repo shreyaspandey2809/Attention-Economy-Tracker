@@ -60,7 +60,7 @@ def run():
     print(f"\n[5] Windowing: {len(windows)} (user, app, day) groups")
 
     # --- Stage 6: feature computation (M3) ---
-    print(f"\n[6] Sample computed features (first 5 windows with 2+ sessions):")
+    print("\n[6] Sample computed features (first 5 windows with 2+ sessions):")
     print("-" * 70)
     shown = 0
     for (user_id, package_name, day), sessions in windows.items():

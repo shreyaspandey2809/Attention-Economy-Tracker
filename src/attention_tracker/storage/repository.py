@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone
 from typing import Iterable
 
 from attention_tracker.pipeline.features.feature_vector import FeatureVector
+from attention_tracker.pipeline.quality.coverage import subtract_intervals
 from attention_tracker.schema.app_metadata import AppCategory
 from attention_tracker.schema.app_metadata_entry import AppMetadataEntry
 from attention_tracker.schema.raw_event import EventType, RawEvent
@@ -107,14 +108,103 @@ class Repository:
         return [r["user_id"] for r in rows]
 
     def set_consent(self, user_id: str) -> str | None:
-        """Record consent (first time wins). Returns the consent timestamp, None if no such user."""
+        """Record consent. The first time wins, except after a withdrawal, when consenting
+        again records a new time. Returns the consent timestamp, None if no such user."""
         with self.db.transaction() as c:
+            at = now_ts()
             c.execute(
-                "UPDATE users SET consent_at = COALESCE(consent_at, ?) WHERE user_id = ?",
-                (now_ts(), user_id),
+                "UPDATE consent_withdrawals SET reconsented_at = ? WHERE user_id = ? AND reconsented_at IS NULL",
+                (at, user_id),
+            )
+            c.execute(
+                "UPDATE users SET consent_at = CASE WHEN consent_withdrawn_at IS NULL "
+                "THEN COALESCE(consent_at, ?) ELSE ? END, consent_withdrawn_at = NULL WHERE user_id = ?",
+                (at, at, user_id),
             )
             row = c.execute("SELECT consent_at FROM users WHERE user_id = ?", (user_id,)).fetchone()
         return row["consent_at"] if row else None
+
+    def withdraw_consent(self, user_id: str) -> str | None:
+        """Stop collection. Data is kept until an explicit delete. Returns the withdrawal
+        time (the first one if already withdrawn), None if consent was never recorded."""
+        with self.db.transaction() as c:
+            row = c.execute(
+                "SELECT consent_at, consent_withdrawn_at FROM users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if row is None or row["consent_at"] is None:
+                return None
+            if row["consent_withdrawn_at"] is not None:
+                return row["consent_withdrawn_at"]
+            at = now_ts()
+            c.execute("UPDATE users SET consent_withdrawn_at = ? WHERE user_id = ?", (at, user_id))
+            c.execute("INSERT INTO consent_withdrawals(user_id, withdrawn_at) VALUES (?, ?)", (user_id, at))
+        return at
+
+    def withdrawn_periods(self, user_id: str) -> list[tuple[datetime, datetime]]:
+        """[withdrawn, re-consented) intervals; still-open ones run to the end of time."""
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT withdrawn_at, reconsented_at FROM consent_withdrawals WHERE user_id = ? ORDER BY id",
+                (user_id,),
+            ).fetchall()
+        forever = datetime.max.replace(tzinfo=timezone.utc)
+        return [
+            (from_ts(r["withdrawn_at"]), from_ts(r["reconsented_at"]) if r["reconsented_at"] else forever)
+            for r in rows
+        ]
+
+    # ---- heartbeats ------------------------------------------------------
+
+    def insert_heartbeat(
+        self,
+        user_id: str,
+        device_id: str,
+        *,
+        usage_access: str,
+        app_version: str,
+        pending_sessions: int,
+        tz_offset_minutes: int,
+        covered_from: datetime | None = None,
+        covered_until: datetime | None = None,
+    ) -> str:
+        received_at = now_ts()
+        with self.db.transaction() as c:
+            c.execute(
+                "INSERT INTO heartbeats(user_id, device_id, received_at, usage_access, app_version, "
+                "pending_sessions, tz_offset_minutes, covered_from, covered_until) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    user_id,
+                    device_id,
+                    received_at,
+                    usage_access,
+                    app_version,
+                    pending_sessions,
+                    tz_offset_minutes,
+                    to_ts(covered_from) if covered_from else None,
+                    to_ts(covered_until) if covered_until else None,
+                ),
+            )
+        return received_at
+
+    def last_heartbeat(self, user_id: str) -> dict | None:
+        with self.db.lock:
+            row = self.db.conn.execute(
+                "SELECT * FROM heartbeats WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def coverage_intervals(self, user_id: str) -> list[tuple[datetime, datetime]]:
+        """Merged UTC time actually read, with any withdrawn periods removed."""
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT covered_from, covered_until FROM heartbeats "
+                "WHERE user_id = ? AND covered_from IS NOT NULL",
+                (user_id,),
+            ).fetchall()
+        return subtract_intervals(
+            [(from_ts(r["covered_from"]), from_ts(r["covered_until"])) for r in rows],
+            self.withdrawn_periods(user_id),
+        )
 
     def delete_user(self, user_id: str) -> bool:
         """Hard delete: the user and every row that references them (FK cascade)."""
@@ -348,8 +438,8 @@ class Repository:
 
     # ---- SAS-SV labels ---------------------------------------------------
 
-    def upsert_sas_sv_total(self, user_id: str, total: int) -> str:
-        collected_at = now_ts()
+    def upsert_sas_sv_total(self, user_id: str, total: int, collected_at: str | None = None) -> str:
+        collected_at = collected_at or now_ts()
         with self.db.transaction() as c:
             c.execute(
                 "INSERT INTO sas_sv_labels(user_id, sas_sv_total, collected_at) VALUES (?, ?, ?) "
@@ -390,4 +480,8 @@ class Repository:
             "scores": rows("SELECT * FROM scores WHERE user_id = ? ORDER BY day, package_name"),
             "daily_scores": rows("SELECT * FROM daily_scores WHERE user_id = ? ORDER BY day"),
             "sas_sv_label": self.get_sas_sv(user_id),
+            "consent_withdrawals": rows(
+                "SELECT withdrawn_at, reconsented_at FROM consent_withdrawals WHERE user_id = ? ORDER BY id"
+            ),
+            "heartbeats": rows("SELECT * FROM heartbeats WHERE user_id = ? ORDER BY id"),
         }

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from attention_tracker.synthetic.archetypes import BALANCED, DOOMSCROLLER
+from attention_tracker.synthetic.archetypes import DOOMSCROLLER
 from attention_tracker.synthetic.generator import SyntheticEventGenerator
 
 gen = SyntheticEventGenerator()

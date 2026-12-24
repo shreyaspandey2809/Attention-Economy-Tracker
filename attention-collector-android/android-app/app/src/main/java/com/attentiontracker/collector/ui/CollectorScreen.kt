@@ -21,6 +21,7 @@ import com.attentiontracker.collector.data.ARCHETYPE_DESCRIPTIONS
 import com.attentiontracker.collector.data.SimulationViewModel
 import com.attentiontracker.collector.data.UiState
 import com.attentiontracker.collector.network.AppFeatureSummary
+import com.attentiontracker.collector.network.CollectionPreview
 import com.attentiontracker.collector.network.StoragePreview
 import com.attentiontracker.collector.ui.theme.*
 import kotlin.math.roundToInt
@@ -108,6 +109,8 @@ fun CollectorScreen(viewModel: SimulationViewModel = viewModel()) {
                 ResultsList(s.response.perAppFeatures)
                 Spacer(Modifier.height(24.dp))
                 StoragePanel(s.response.storagePreview)
+                Spacer(Modifier.height(16.dp))
+                CollectionPanel(s.response.collectionPreview)
                 Spacer(Modifier.height(16.dp))
                 InProgressScoringPanel(
                     scoringMessage = s.response.scoringMessage,
@@ -411,6 +414,30 @@ private fun EmptyResultsState(message: String = "Pick an archetype and tap \"Sim
         contentAlignment = Alignment.Center
     ) {
         Text(message, color = TextFaint, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+private fun CollectionPanel(preview: CollectionPreview?) {
+    // M9a: day coverage as the real backend reports it. Hidden for older backends.
+    if (preview == null) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PanelDark, RoundedCornerShape(10.dp))
+            .border(1.dp, BorderSoft, RoundedCornerShape(10.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "COLLECTION COVERAGE (M9a · SIMULATED)",
+            color = TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(10.dp))
+        MetricLine("day_coverage", preview.dayCoverage)
+        MetricLine("covered_hours", "${preview.coveredHours.roundToInt()} of 24")
+        Spacer(Modifier.height(8.dp))
+        Text(preview.note, color = TextFaint, fontSize = 11.sp)
     }
 }
 
